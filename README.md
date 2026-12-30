@@ -90,6 +90,7 @@ Back up that folder. Backing up the media in `DATA_DIR` is up to you.
 **Weekly updates.** Add `COMPOSE_PROFILES=updater` to `.env` and run `make up`. The
 `media-updater` container then pulls new images for the three apps on `UPDATE_SCHEDULE`
 (Sundays at 05:00 by default, in `TZ`) and restarts only the apps whose image changed.
+A refused download is retried, and one app that fails does not hold back the others.
 It needs the Docker socket to do that, which gives it control of the host's Docker.
 Remove the line and run `make up` to turn it off. HolyArrs backs up its own data before
 an update that changes it; see its

@@ -470,5 +470,44 @@ class EnvFileTests(unittest.TestCase):
                 self.assertEqual(self.read(env, mode="updater-on")[0] == 0, on)
 
 
+class UpdateScript(unittest.TestCase):
+    """scripts/update.sh against a stand-in `docker` that refuses some pulls."""
+
+    def run_update(self, refuse):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stub = tmp / "docker"
+            stub.write_text('''#!/bin/sh
+echo "$*" >> "$STUB/calls"
+[ "$1 $2" = "compose pull" ] || exit 0
+n=$(cat "$STUB/$4" 2>/dev/null || echo 0)
+[ "$n" -gt 0 ] || exit 0
+echo $((n - 1)) > "$STUB/$4"
+exit 1
+''')
+            stub.chmod(0o755)
+            for app, times in refuse.items():
+                (tmp / app).write_text(str(times))
+            script = Path(__file__).resolve().parent.parent / "scripts" / "update.sh"
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "STUB": str(tmp), "UPDATE_RETRY_DELAY": "0"}
+            done = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
+            return done.returncode, done.stdout.splitlines()[-1], (tmp / "calls").read_text().splitlines()
+
+    def test_a_refused_pull_is_retried(self):
+        code, last, calls = self.run_update({"jellyfin": 2})
+        self.assertEqual(code, 0)
+        self.assertTrue(last.endswith("update: done"))
+        self.assertEqual(calls.count("compose pull --quiet jellyfin"), 3)
+        self.assertIn("compose up -d --no-deps jellyfin", calls)
+
+    def test_one_failure_does_not_hold_back_the_others(self):
+        code, last, calls = self.run_update({"holyarrs": 99})
+        self.assertEqual(code, 1)
+        self.assertTrue(last.endswith("update: FAILED holyarrs"))
+        self.assertNotIn("compose up -d --no-deps holyarrs", calls)
+        self.assertIn("compose up -d --no-deps qbittorrent", calls)
+        self.assertIn("compose up -d --no-deps jellyfin", calls)
+
+
 if __name__ == "__main__":
     unittest.main()
